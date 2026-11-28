@@ -53,16 +53,12 @@
 - **触发规则（方案 C）**：
   - 严车道：**门禁二固定插一次**；门禁零/一按需手动插入；
   - 快车道：同一切片返工达到 **2 次** 自动插一次。
-- **回落机制（无异质审计 Agent 时）**：
-  - 优先尝试不同 `model id` 的异质审计者（默认 Cursor CLI `grok-4.7-xhigh-fast`）；
-  - 当**未配置异质审计者**、**额度耗尽 / 命令不可用 / 鉴权或网络故障**，或主控显式指定直接回落（`--fallback-now dsh|coordinator`）时，按原定方案交由 **隔离只读 `dsh`**（`--fallback dsh`）或 **主控接管**（`--fallback coordinator`）负责：
-    - 回落到 `dsh` 时：仍以独立只读会话运行、仍强制 `workspaceSnapshot` 写入校验、报告仍落盘 `.dsh/logs/`，并在结论中显式标注 `MODE: FALLBACK-DSH (<reason>)`（绝不伪装为异质审计）；
-    - 回落到主控时：生成审计交接清单并返回 `AUDIT: FALLBACK_COORDINATOR` 与 `MODE: FALLBACK-COORDINATOR (<reason>)`，由主控完成 1+1 抽检与高风险接缝审查；
-  - 若异质审计者正常运行并给出真实代码 `AUDIT: BLOCK` 或触发 `SNAPSHOT: DIRTY`，**绝不触发回落**。
+- **无异质审计者时由主控决策**：
+  - `caslatch audit` 本身只是一次性动作（跑一次、验快照、写报告、给结论）；若审计者未配置、进程启动失败或非零退出且无结构化结论，工具只返回 `AUDIT: UNAVAILABLE`。
+  - 收到 `AUDIT: UNAVAILABLE` 后，由**主控**自行按原定方案决定：直接审 diff、改派只读 `dsh`（配合 `caslatch snap` 验只读），或切换另一异质审计者。
 - **输出格式（省 Token）**：
   ```text
-  AUDIT: PASS | BLOCK | FALLBACK_COORDINATOR
-  MODE: FALLBACK-DSH (<reason>)   # 仅回落时出现
+  AUDIT: PASS | BLOCK | UNAVAILABLE
   MODEL: <auditor_model_id> (author: <author_model_id>)
   SNAPSHOT: CLEAN | DIRTY
   ISSUES: <无，或每条一行 [High|Med] file:line 一句话问题>

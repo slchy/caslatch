@@ -175,18 +175,19 @@ test('caslatch stdio MCP server serves all 5 tools cleanly over JSON-RPC 2.0', a
     assert.equal(auditPass.result.isError, undefined);
     assert.match(auditPass.result.content[0].text, /^AUDIT: PASS\nMODEL: grok-4\.7-xhigh-fast/);
 
-    // Fallback to coordinator via MCP
-    const auditFallback = await client.request('tools/call', {
+    // Unconfigured auditor via MCP returns AUDIT: UNAVAILABLE
+    const auditUnavailable = await client.request('tools/call', {
       name: 'caslatch_audit',
       arguments: {
         cwd: repo,
         stage: 'gate2',
         authorModel: 'deepseek-flash',
-        fallbackNow: 'coordinator',
+        auditor: 'none',
+        model: '',
       },
     });
-    assert.equal(auditFallback.result.isError, true);
-    assert.match(auditFallback.result.content[0].text, /^AUDIT: FALLBACK_COORDINATOR\nMODE: FALLBACK-COORDINATOR/);
+    assert.equal(auditUnavailable.result.isError, true);
+    assert.match(auditUnavailable.result.content[0].text, /^AUDIT: UNAVAILABLE\n/);
 
     // Error resilience: invalid cwd returns isError without killing server
     const badCwd = await client.request('tools/call', {

@@ -219,6 +219,25 @@ test('returns UNAVAILABLE when unconfigured, missing binary, or non-zero without
     assert.equal(rNoVerdict.ok, false);
     assert.equal(rNoVerdict.verdict, 'BLOCK');
     assert.match(rNoVerdict.text, /omitted structured/);
+
+    // 5. Auditor receives immediate EOF on stdin and verbatim multi-line prompt with pipes
+    const stdinReader = writeFakeAuditor(
+      helperDir,
+      `import { readFileSync } from 'node:fs';
+const stdin = readFileSync(0, 'utf8');
+const prompt = process.argv[2] ?? '';
+if (stdin !== '' || !prompt.includes('AUDIT: PASS | BLOCK')) process.exit(2);
+console.log('AUDIT: PASS\\nISSUES: 无');`,
+    );
+    const rStdin = runHeterogeneousAudit(repo, {
+      stage: 'gate2',
+      authorModel: 'deepseek-flash',
+      model: 'grok-4.7-xhigh-fast',
+      cmd: process.execPath,
+      cmdArgs: [stdinReader, '{{prompt}}'],
+    });
+    assert.equal(rStdin.ok, true);
+    assert.equal(rStdin.verdict, 'PASS');
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(helperDir, { recursive: true, force: true });

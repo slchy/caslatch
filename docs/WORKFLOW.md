@@ -52,11 +52,17 @@
   3. **只读 + 快照比对**：审计前后由 `caslatch` 自动比对全仓（含 `.dsh/lock.json`）快照指纹，任何写入副作用直接判 `SNAPSHOT: DIRTY` 与 `AUDIT: BLOCK`。
 - **触发规则（方案 C）**：
   - 严车道：**门禁二固定插一次**；门禁零/一按需手动插入；
-  - 快车道：同一切片返工达到 **2 次** 自动插一次；
-  - 当默认异质审计者额度不足时，可切换至另一家不同 `model id` 的备选审计者，严禁默默回退到同源模型。
+  - 快车道：同一切片返工达到 **2 次** 自动插一次。
+- **回落机制（无异质审计 Agent 时）**：
+  - 优先尝试不同 `model id` 的异质审计者（默认 Cursor CLI `grok-4.7-xhigh-fast`）；
+  - 当**未配置异质审计者**、**额度耗尽 / 命令不可用 / 鉴权或网络故障**，或主控显式指定直接回落（`--fallback-now dsh|coordinator`）时，按原定方案交由 **隔离只读 `dsh`**（`--fallback dsh`）或 **主控接管**（`--fallback coordinator`）负责：
+    - 回落到 `dsh` 时：仍以独立只读会话运行、仍强制 `workspaceSnapshot` 写入校验、报告仍落盘 `.dsh/logs/`，并在结论中显式标注 `MODE: FALLBACK-DSH (<reason>)`（绝不伪装为异质审计）；
+    - 回落到主控时：生成审计交接清单并返回 `AUDIT: FALLBACK_COORDINATOR` 与 `MODE: FALLBACK-COORDINATOR (<reason>)`，由主控完成 1+1 抽检与高风险接缝审查；
+  - 若异质审计者正常运行并给出真实代码 `AUDIT: BLOCK` 或触发 `SNAPSHOT: DIRTY`，**绝不触发回落**。
 - **输出格式（省 Token）**：
   ```text
-  AUDIT: PASS | BLOCK
+  AUDIT: PASS | BLOCK | FALLBACK_COORDINATOR
+  MODE: FALLBACK-DSH (<reason>)   # 仅回落时出现
   MODEL: <auditor_model_id> (author: <author_model_id>)
   SNAPSHOT: CLEAN | DIRTY
   ISSUES: <无，或每条一行 [High|Med] file:line 一句话问题>

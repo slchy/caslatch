@@ -199,3 +199,141 @@ test('fails closed when auditor omits verdict or exits non-zero', () => {
     rmSync(helperDir, { recursive: true, force: true });
   }
 });
+
+test('Fallback to isolated read-only dsh on quota exhaustion (and still catches dirty writes)', () => {
+  const repo = makeTempRepo();
+  const helperDir = mkdtempSync(join(tmpdir(), 'caslatch-fallback-'));
+  try {
+    const quotaFail = writeFakeAuditor(helperDir, `console.error('429 quota exhausted'); process.exit(1);`);
+    const cleanDsh = join(helperDir, 'fake-dsh-clean.mjs');
+    writeFileSync(
+      cleanDsh,
+      `import { readFileSync } from 'node:fs';
+const stdin = readFileSync(0, 'utf8');
+if (!stdin.includes('READ-ONLY')) process.exit(2);
+console.log('AUDIT: PASS\\nISSUES: 无');`,
+      'utf8',
+    );
+
+    const rPass = runHeterogeneousAudit(repo, {
+      stage: 'gate2',
+      authorModel: 'deepseek-flash',
+      model: 'grok-4.7-xhigh-fast',
+      cmd: process.execPath,
+      cmdArgs: [quotaFail],
+      fallback: 'dsh',
+      fallbackCmd: process.execPath,
+      fallbackArgs: [cleanDsh],
+    });
+    assert.equal(rPass.ok, true);
+    assert.equal(rPass.verdict, 'PASS');
+    assert.equal(rPass.fallbackMode, 'dsh');
+    assert.match(rPass.text, /MODE: FALLBACK-DSH \(grok-4\.7-xhigh-fast unavailable:/);
+    assert.match(rPass.text, /SNAPSHOT: CLEAN/);
+
+    // Dirty write during fallback dsh must still be blocked!
+    const dirtyDsh = join(helperDir, 'fake-dsh-dirty.mjs');
+    writeFileSync(
+      dirtyDsh,
+      `import { writeFileSync } from 'node:fs';
+writeFileSync('src/app.js', 'export const x = 777;\\n');
+console.log('AUDIT: PASS\\nISSUES: 无');`,
+      'utf8',
+    );
+    const rDirty = runHeterogeneousAudit(repo, {
+      stage: 'gate2',
+      authorModel: 'deepseek-flash',
+      model: 'grok-4.7-xhigh-fast',
+      cmd: process.execPath,
+      cmdArgs: [quotaFail],
+      fallback: 'dsh',
+      fallbackCmd: process.execPath,
+      fallbackArgs: [dirtyDsh],
+    });
+    assert.equal(rDirty.ok, false);
+    assert.equal(rDirty.verdict, 'BLOCK');
+    assert.equal(rDirty.snapshotClean, false);
+    assert.match(rDirty.text, /SNAPSHOT: DIRTY/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(helperDir, { recursive: true, force: true });
+  }
+});
+
+test('Fallback to coordinator handoff, direct fallbackNow, unconfigured tool, and NEVER fallback on real BLOCK', () => {
+  const repo = makeTempRepo();
+  const helperDir = mkdtempSync(join(tmpdir(), 'caslatch-fallback2-'));
+  try {
+    const quotaFail = writeFakeAuditor(helperDir, `console.error('quota exceeded'); process.exit(1);`);
+    const rCoord = runHeterogeneousAudit(repo, {
+      stage: 'gate2',
+      authorModel: 'deepseek-flash',
+      model: 'grok-4.7-xhigh-fast',
+      cmd: process.execPath,
+      cmdArgs: [quotaFail],
+      fallback: 'coordinator',
+    });
+    assert.equal(rCoord.ok, false);
+    assert.equal(rCoord.verdict, 'FALLBACK_COORDINATOR');
+    assert.equal(rCoord.fallbackMode, 'coordinator');
+    assert.match(rCoord.text, /^AUDIT: FALLBACK_COORDINATOR\nMODE: FALLBACK-COORDINATOR/);
+    assert.ok(existsSync(join(repo, rCoord.reportRel)));
+
+    // Direct fallbackNow skips primary auditor completely (sentinel untouched)
+    const sentinel = join(helperDir, 'primary-ran.txt');
+    const primaryWithSentinel = writeFakeAuditor(
+      helperDir,
+      `import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(sentinel)}, 'RAN');
+console.log('AUDIT: PASS\\nISSUES: 无');`,
+    );
+    const rDirect = runHeterogeneousAudit(repo, {
+      stage: 'gate2',
+      authorModel: 'deepseek-flash',
+      model: 'grok-4.7-xhigh-fast',
+      cmd: process.execPath,
+      cmdArgs: [primaryWithSentinel],
+      fallbackNow: 'coordinator',
+    });
+    assert.equal(rDirect.verdict, 'FALLBACK_COORDINATOR');
+    assert.equal(existsSync(sentinel), false);
+
+    // Unconfigured heterogeneous tool ("none") routes automatically to fallback
+    const cleanDsh = join(helperDir, 'dsh-ok.mjs');
+    writeFileSync(cleanDsh, `console.log('AUDIT: PASS\\nISSUES: 无');`, 'utf8');
+    const rNoHetero = runHeterogeneousAudit(repo, {
+      stage: 'gate2',
+      authorModel: 'deepseek-flash',
+      auditor: 'none',
+      model: '',
+      fallback: 'dsh',
+      fallbackCmd: process.execPath,
+      fallbackArgs: [cleanDsh],
+    });
+    assert.equal(rNoHetero.ok, true);
+    assert.match(rNoHetero.text, /MODE: FALLBACK-DSH \(no heterogeneous auditor configured\)/);
+
+    // Real code BLOCK from primary MUST NOT fall back to passing dsh
+    const realBlock = writeFakeAuditor(
+      helperDir,
+      `console.log('AUDIT: BLOCK\\nISSUES:\\n- [High] src/app.js:1 real bug');`,
+    );
+    const rRealBlock = runHeterogeneousAudit(repo, {
+      stage: 'gate2',
+      authorModel: 'deepseek-flash',
+      model: 'grok-4.7-xhigh-fast',
+      cmd: process.execPath,
+      cmdArgs: [realBlock],
+      fallback: 'dsh',
+      fallbackCmd: process.execPath,
+      fallbackArgs: [cleanDsh],
+    });
+    assert.equal(rRealBlock.ok, false);
+    assert.equal(rRealBlock.verdict, 'BLOCK');
+    assert.equal(rRealBlock.fallbackMode, undefined);
+    assert.match(rRealBlock.text, /real bug/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(helperDir, { recursive: true, force: true });
+  }
+});

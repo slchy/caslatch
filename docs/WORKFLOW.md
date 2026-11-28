@@ -1,5 +1,7 @@
 # 多 Agent 敏捷并发 TDD 治理规范（caslatch）
 
+> English version: [WORKFLOW.en.md](WORKFLOW.en.md)
+
 本规范定义由主控 Agent 编排、多路并发执行 Agent（如 `dsh`）与异质只读审计 Agent（如 Cursor CLI `grok-4.7-xhigh-fast`）协作的轻量工程闭环。核心投影方向固定为：**切片规格文档 → 测试 → 实现**。
 
 ## 0. 核心理念

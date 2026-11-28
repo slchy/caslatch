@@ -52,4 +52,4 @@ Keep each consuming repo minimal with `agents/`:
 - `agents/gate.mjs` — tiny shim pulling `https://github.com/slchy/caslatch.git` into gitignored `agents/.upstream/`
 - Add `.dsh/` and `agents/.upstream/` to `.gitignore`
 
-See [docs/WORKFLOW.md](docs/WORKFLOW.md) for the complete governance specification.
+See [docs/WORKFLOW.md](docs/WORKFLOW.md) (Chinese) or [docs/WORKFLOW.en.md](docs/WORKFLOW.en.md) (English) for the complete governance specification.

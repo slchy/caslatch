@@ -1,0 +1,36 @@
+{
+  "name": "caslatch",
+  "version": "0.1.0",
+  "description": "Lightweight optimistic-lock TDD gate & heterogeneous multi-agent audit CLI + stdio MCP server (Spec -> Test -> Implementation).",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/slchy/caslatch.git"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "bin": {
+    "caslatch": "./bin/caslatch.mjs",
+    "caslatch-mcp": "./bin/caslatch-mcp.mjs"
+  },
+  "exports": {
+    ".": "./lib/cli.mjs",
+    "./mcp": "./lib/mcp.mjs",
+    "./git": "./lib/git.mjs",
+    "./lock": "./lib/lock.mjs",
+    "./run": "./lib/run.mjs",
+    "./audit": "./lib/audit.mjs"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "docs",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

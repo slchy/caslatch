@@ -1,0 +1,3 @@
+.dsh/
+node_modules/
+*.log

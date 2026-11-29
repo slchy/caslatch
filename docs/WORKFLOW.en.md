@@ -32,9 +32,11 @@ This specification defines a lightweight engineering loop in which a coordinator
    - when new public interfaces are involved, write signature-only interface stubs first and pass the type check, so that tests compile and genuinely fail (RED) on their assertions;
    - run `caslatch lock spec <spec-path>` to write `.dsh/lock.json` (no intermediate commits; the first whitelist contains only test files, which inherently locks down the interface stubs and business code).
 3. **First agent batch: spec → tests**:
-   - along file boundaries, concurrently write repro/contract tests and guard control tests; **modifying the spec document, the interface stubs, or any business code is strictly forbidden**.
+   - along file boundaries, concurrently write repro/contract tests and guard control tests; **modifying the spec document, the interface stubs, or any business code is strictly forbidden**;
+   - test comments must describe permanent contracts only (**no transient "expected RED / stub" comments**), and test files must end with a single trailing LF newline.
 4. **Test acceptance and test lock (Gate 1)**:
-   - actually run the suite to confirm the new-behavior tests genuinely fail (RED) and the guard tests genuinely pass (GREEN), and that `caslatch check --allow <test whitelist>` passes; for complex tests, a read-only test review may be inserted manually on demand;
+   - actually run the suite to confirm the new-behavior tests genuinely fail (RED) and the guard tests genuinely pass (GREEN), and that `caslatch check --allow <test whitelist>` passes;
+   - **pre-lock assertion review**: for core state machines, formal verifiers, or whenever an external heterogeneous auditor is unavailable, the coordinator reviews test assertions and invariant lists before locking tests to catch tautological checks, overly permissive transition graphs, and non-idempotent constraints early;
    - run `caslatch lock test <test-path…>` to lock the test baseline hashes.
 5. **Second, independent agent batch: spec + tests → implementation**:
    - dispatch a *different* agent to implement the business code concurrently, within the whitelist and the frozen contracts, updating the affected long-lived docs in the same pass;

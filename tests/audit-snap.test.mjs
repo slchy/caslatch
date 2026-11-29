@@ -4,7 +4,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { runHeterogeneousAudit } from '../lib/audit.mjs';
+import {
+  DEFAULT_AUDIT_TIMEOUT_MS,
+  resolveCodexFromExtensionsDir,
+  resolveCursorAgentFromDir,
+  runHeterogeneousAudit,
+} from '../lib/audit.mjs';
 import { lockFiles } from '../lib/lock.mjs';
 
 function makeTempRepo() {
@@ -241,5 +246,40 @@ console.log('AUDIT: PASS\\nISSUES: 无');`,
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(helperDir, { recursive: true, force: true });
+  }
+});
+
+test('defaults audit timeout to 600s and resolves latest bundled Windows cursor-agent node entrypoint', () => {
+  assert.equal(DEFAULT_AUDIT_TIMEOUT_MS, 600_000);
+  const base = mkdtempSync(join(tmpdir(), 'caslatch-cursor-'));
+  try {
+    const older = join(base, 'versions', '2026.10.05-aaaa111');
+    const newer = join(base, 'versions', '2026.11.22-e9042b2');
+    const incomplete = join(base, 'versions', '2026.12.01-ffff999');
+    mkdirSync(older, { recursive: true });
+    mkdirSync(newer, { recursive: true });
+    mkdirSync(incomplete, { recursive: true });
+    writeFileSync(join(older, 'node.exe'), '', 'utf8');
+    writeFileSync(join(older, 'index.js'), '', 'utf8');
+    writeFileSync(join(newer, 'node.exe'), '', 'utf8');
+    writeFileSync(join(newer, 'index.js'), '', 'utf8');
+    writeFileSync(join(incomplete, 'index.js'), '', 'utf8');
+
+    const resolved = resolveCursorAgentFromDir(base);
+    assert.deepEqual(resolved, {
+      cmd: join(newer, 'node.exe'),
+      prefixArgs: [join(newer, 'index.js')],
+    });
+
+    const extBase = join(base, 'vscode-ext');
+    const oldExt = join(extBase, 'openai.chatgpt-26.1000.1-win32-x64', 'bin', 'windows-x86_64');
+    const newExt = join(extBase, 'openai.chatgpt-26.1120.50957-win32-x64', 'bin', 'windows-x86_64');
+    mkdirSync(oldExt, { recursive: true });
+    mkdirSync(newExt, { recursive: true });
+    writeFileSync(join(oldExt, 'codex.exe'), '', 'utf8');
+    writeFileSync(join(newExt, 'codex.exe'), '', 'utf8');
+    assert.equal(resolveCodexFromExtensionsDir(extBase), join(newExt, 'codex.exe'));
+  } finally {
+    rmSync(base, { recursive: true, force: true });
   }
 });

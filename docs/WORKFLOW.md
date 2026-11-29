@@ -2,7 +2,7 @@
 
 > English version: [WORKFLOW.en.md](WORKFLOW.en.md)
 
-本规范定义由主控 Agent 编排、多路并发执行 Agent（如 `dsh`）与异质只读审计 Agent（如 Cursor CLI `grok-4.7-xhigh-fast`）协作的轻量工程闭环。核心投影方向固定为：**切片规格文档 → 测试 → 实现**。
+本规范定义由主控 Agent 编排、多路并发执行 Agent（如 `dsh`）与异质只读审计 Agent（如 Cursor CLI `grok-4.7-xhigh-fast` 或 Codex `gpt-6.2-sol`）协作的轻量工程闭环。核心投影方向固定为：**切片规格文档 → 测试 → 实现**。
 
 ## 0. 核心理念
 
@@ -51,7 +51,7 @@
 
 - **一等操作，不推进状态**：任意暂停点可插入，在独立只读短会话中运行，只产出结论，不修改任何文件、不动锁、不推进阶段。
 - **三条独立性铁律**：
-  1. **按 `model id` 互斥**：`auditor_model_id !== author_model_id`（例如 `dsh` DeepSeek 实现 → Cursor CLI `grok-4.7-xhigh-fast` 审计），否则工具 fail-closed 拒跑。
+  1. **按 `model id` 互斥**：`auditor_model_id !== author_model_id`（例如 `dsh` DeepSeek 实现 → `cursor-agent` `grok-4.7-xhigh-fast` 或 `codex` `gpt-6.2-sol` 审计；可在 `agents/caslatch.json` 配 `auditor.tool` / `model` / `reasoningEffort` / `timeoutMs`），否则工具 fail-closed 拒跑。
   2. **审计者互不可见**：多路并行审计彼此隔离，不共享中间或最终输出。
   3. **只读 + 快照比对**：审计前后由 `caslatch` 自动比对全仓（含 `.dsh/lock.json`）快照指纹，任何写入副作用直接判 `SNAPSHOT: DIRTY` 与 `AUDIT: BLOCK`。
 - **触发规则（方案 C）**：

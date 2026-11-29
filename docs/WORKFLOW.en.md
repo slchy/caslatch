@@ -2,7 +2,7 @@
 
 > Chinese original: [WORKFLOW.md](WORKFLOW.md)
 
-This specification defines a lightweight engineering loop in which a coordinator agent orchestrates concurrent worker agents (e.g. `dsh`) and one heterogeneous read-only auditor agent (e.g. Cursor CLI `grok-4.7-xhigh-fast`). The projection direction is fixed: **slice spec doc → tests → implementation**.
+This specification defines a lightweight engineering loop in which a coordinator agent orchestrates concurrent worker agents (e.g. `dsh`) and one heterogeneous read-only auditor agent (e.g. Cursor CLI `grok-4.7-xhigh-fast` or Codex `gpt-6.2-sol`). The projection direction is fixed: **slice spec doc → tests → implementation**.
 
 ## 0. Core Principles
 
@@ -51,7 +51,7 @@ This specification defines a lightweight engineering loop in which a coordinator
 
 - **A first-class operation that does not advance state**: it can be inserted at any pause point, runs in an isolated short read-only session, and only produces a verdict — it modifies no files, touches no locks, and advances no stage.
 - **Three hard independence invariants**:
-  1. **Mutual exclusion by `model id`**: `auditor_model_id !== author_model_id` (e.g. a `dsh` DeepSeek implementation audited by Cursor CLI `grok-4.7-xhigh-fast`); otherwise the tool fails closed and refuses to run.
+  1. **Mutual exclusion by `model id`**: `auditor_model_id !== author_model_id` (e.g. a `dsh` DeepSeek implementation audited by `cursor-agent` `grok-4.7-xhigh-fast` or `codex` `gpt-6.2-sol`, configurable in `agents/caslatch.json` via `auditor.tool` / `model` / `reasoningEffort` / `timeoutMs`); otherwise the tool fails closed and refuses to run.
   2. **Auditors are mutually invisible**: parallel audits are isolated from one another and share neither intermediate nor final output.
   3. **Read-only plus snapshot comparison**: before and after the audit, `caslatch` automatically compares a whole-repo snapshot fingerprint (including `.dsh/lock.json`); any write side effect immediately yields `SNAPSHOT: DIRTY` and `AUDIT: BLOCK`.
 - **Trigger rules (Option C)**:

@@ -5,7 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
+  DEFAULT_AUDITOR_MODEL,
+  DEFAULT_AUDITOR_TOOL,
   DEFAULT_AUDIT_TIMEOUT_MS,
+  DEFAULT_REASONING_EFFORT,
   resolveCodexFromExtensionsDir,
   resolveCursorAgentFromDir,
   runHeterogeneousAudit,
@@ -249,7 +252,10 @@ console.log('AUDIT: PASS\\nISSUES: 无');`,
   }
 });
 
-test('defaults audit timeout to 600s and resolves latest bundled Windows cursor-agent node entrypoint', () => {
+test('defaults audit tool to codex (gpt-6.2-sol, xhigh, 600s) and resolves bundled Windows launchers', () => {
+  assert.equal(DEFAULT_AUDITOR_TOOL, 'codex');
+  assert.equal(DEFAULT_AUDITOR_MODEL, 'gpt-6.2-sol');
+  assert.equal(DEFAULT_REASONING_EFFORT, 'xhigh');
   assert.equal(DEFAULT_AUDIT_TIMEOUT_MS, 600_000);
   const base = mkdtempSync(join(tmpdir(), 'caslatch-cursor-'));
   try {

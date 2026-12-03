@@ -21,7 +21,8 @@
     "./git": "./lib/git.mjs",
     "./lock": "./lib/lock.mjs",
     "./run": "./lib/run.mjs",
-    "./audit": "./lib/audit.mjs"
+    "./audit": "./lib/audit.mjs",
+    "./diff-hints": "./lib/diff-hints.mjs"
   },
   "files": [
     "bin",

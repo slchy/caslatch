@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -115,6 +115,29 @@ test('caslatch stdio MCP server serves all 5 tools cleanly over JSON-RPC 2.0', a
     assert.equal(checkFail.result.isError, true);
     assert.match(checkFail.result.content[0].text, /OUT_OF_BOUNDS\(src\/a\.js\)/);
 
+    // 2b. caslatch_check mustInspect + diffHints (probe is navigation only, optional)
+    writeFileSync(join(repo, 'src/hot.js'), Array.from({ length: 5 }, (_, i) => `const value${i} = input ?? '';`).join('\n') + '\n');
+    const checkHints = await client.request('tools/call', {
+      name: 'caslatch_check',
+      arguments: { cwd: repo, allow: ['src/a.js', 'src/hot.js'] },
+    });
+    assert.equal(checkHints.result.isError, undefined);
+    assert.match(checkHints.result.content[0].text, /\| MUST_INSPECT\(1\): src\/hot\.js/);
+
+    const checkNoHints = await client.request('tools/call', {
+      name: 'caslatch_check',
+      arguments: { cwd: repo, allow: ['src/a.js', 'src/hot.js'], diffHints: false },
+    });
+    assert.equal(checkNoHints.result.isError, undefined);
+    assert.doesNotMatch(checkNoHints.result.content[0].text, /MUST_INSPECT/);
+
+    const checkExternal = await client.request('tools/call', {
+      name: 'caslatch_check',
+      arguments: { cwd: repo, allow: ['src/a.js', 'src/hot.js'], mustInspect: ['src/seam.js'], diffHints: false },
+    });
+    assert.equal(checkExternal.result.isError, undefined);
+    assert.match(checkExternal.result.content[0].text, /MUST_INSPECT\(1\): src\/seam\.js/);
+
     // 3. caslatch_snap
     const snap1 = await client.request('tools/call', { name: 'caslatch_snap', arguments: { cwd: repo } });
     const hash = snap1.result.content[0].text.trim();
@@ -145,7 +168,7 @@ test('caslatch stdio MCP server serves all 5 tools cleanly over JSON-RPC 2.0', a
 
     // 5. caslatch_audit (mutex block + mock pass)
     const fakeAuditor = join(helperDir, 'pass.mjs');
-    writeFileSync(fakeAuditor, `console.log('AUDIT: PASS\\nISSUES: 无');\n`, 'utf8');
+    writeFileSync(fakeAuditor, `console.log('AUDIT: PASS\\nFINDINGS: 无\\nREDUCE: 无');\n`, 'utf8');
 
     const auditMutex = await client.request('tools/call', {
       name: 'caslatch_audit',
@@ -174,6 +197,79 @@ test('caslatch stdio MCP server serves all 5 tools cleanly over JSON-RPC 2.0', a
     });
     assert.equal(auditPass.result.isError, undefined);
     assert.match(auditPass.result.content[0].text, /^AUDIT: PASS\nMODEL: grok-4\.7-xhigh-fast/);
+    assert.match(auditPass.result.content[0].text, /\nREDUCE: 无\nREPORT: /);
+
+    // 5b. contract + diffHints are injected into the audit prompt; diffHints:false omits the probe block
+    writeFileSync(join(repo, 'ARCH_CONTRACT.md'), '# ARCH CONTRACT\n- keep cross-module seams explicit\n', 'utf8');
+    const promptPath = join(helperDir, 'prompt-contract.txt');
+    const promptFake = join(helperDir, 'prompt-fake.mjs');
+    writeFileSync(
+      promptFake,
+      `import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(promptPath)}, process.argv[2] ?? '');
+console.log('AUDIT: PASS\\nFINDINGS: 无\\nREDUCE: 无');`,
+      'utf8',
+    );
+    const auditContract = await client.request('tools/call', {
+      name: 'caslatch_audit',
+      arguments: {
+        cwd: repo,
+        stage: 'gate2',
+        authorModel: 'deepseek-flash',
+        model: 'grok-4.7-xhigh-fast',
+        contract: 'ARCH_CONTRACT.md',
+        cmd: process.execPath,
+        cmdArgs: [promptFake, '{{prompt}}'],
+      },
+    });
+    assert.equal(auditContract.result.isError, undefined);
+    const contractPrompt = readFileSync(promptPath, 'utf8');
+    assert.match(contractPrompt, /ARCH CONTRACT/);
+    assert.match(contractPrompt, /src\/hot\.js:1 \[SPIKE\]/);
+
+    const noHintsPromptPath = join(helperDir, 'prompt-no-hints.txt');
+    const noHintsFake = join(helperDir, 'prompt-no-hints.mjs');
+    writeFileSync(
+      noHintsFake,
+      `import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(noHintsPromptPath)}, process.argv[2] ?? '');
+console.log('AUDIT: PASS\\nFINDINGS: 无\\nREDUCE: 无');`,
+      'utf8',
+    );
+    const auditNoHints = await client.request('tools/call', {
+      name: 'caslatch_audit',
+      arguments: {
+        cwd: repo,
+        stage: 'gate2',
+        authorModel: 'deepseek-flash',
+        model: 'grok-4.7-xhigh-fast',
+        contract: 'ARCH_CONTRACT.md',
+        diffHints: false,
+        cmd: process.execPath,
+        cmdArgs: [noHintsFake, '{{prompt}}'],
+      },
+    });
+    assert.equal(auditNoHints.result.isError, undefined);
+    assert.doesNotMatch(readFileSync(noHintsPromptPath, 'utf8'), /src\/hot\.js:1 \[SPIKE\]/);
+
+    // 5c. Missing REDUCE fails closed as AUDIT_INCOMPLETE even with AUDIT: PASS
+    const missingReduce = join(helperDir, 'missing-reduce.mjs');
+    writeFileSync(missingReduce, `console.log('AUDIT: PASS\\nFINDINGS: 无');`, 'utf8');
+    const auditIncomplete = await client.request('tools/call', {
+      name: 'caslatch_audit',
+      arguments: {
+        cwd: repo,
+        stage: 'gate2',
+        authorModel: 'deepseek-flash',
+        model: 'grok-4.7-xhigh-fast',
+        cmd: process.execPath,
+        cmdArgs: [missingReduce],
+      },
+    });
+    assert.equal(auditIncomplete.result.isError, true);
+    assert.match(auditIncomplete.result.content[0].text, /^AUDIT: BLOCK\n/);
+    assert.match(auditIncomplete.result.content[0].text, /AUDIT_INCOMPLETE/);
+    assert.match(auditIncomplete.result.content[0].text, /REDUCE: MISSING \(AUDIT_INCOMPLETE\)/);
 
     // Unconfigured auditor via MCP returns AUDIT: UNAVAILABLE
     const auditUnavailable = await client.request('tools/call', {

@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { main } from '../lib/cli.mjs';
 import { checkLocksAndBoundary, lockFiles, unlockFiles } from '../lib/lock.mjs';
 
 function makeTempRepo() {
@@ -112,6 +113,139 @@ test('supports append, unlock, and rejects repo-escaping paths', () => {
 
     assert.throws(() => lockFiles(repo, 'spec', ['../outside.md']), /escapes repository root/);
   } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('probe-derived must-inspect files are surfaced without blocking and are avoided by the random check', () => {
+  const repo = makeTempRepo();
+  try {
+    writeFileSync(join(repo, 'src/hot.js'), Array.from({ length: 5 }, (_, i) => `const value${i} = input ?? '';`).join('\n') + '\n', 'utf8');
+    writeFileSync(join(repo, 'src/cool.js'), 'export const cool = 3;\n', 'utf8');
+
+    const res = checkLocksAndBoundary(repo);
+
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.diffHints.mustInspect, ['src/hot.js']);
+    assert.deepEqual(res.mustInspect, ['src/hot.js']);
+    assert.equal(res.randomSpotCheck, 'src/cool.js');
+    assert.match(res.line, /\| MUST_INSPECT\(1\): src\/hot\.js/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('merges and deduplicates explicit and persisted MUST_INSPECT paths in both supported JSON forms', () => {
+  const repo = makeTempRepo();
+  try {
+    mkdirSync(join(repo, '.dsh'), { recursive: true });
+    writeFileSync(join(repo, '.dsh/must-inspect.json'), JSON.stringify(['src/external.js', 'src/from-file.js']), 'utf8');
+    const arrayResult = checkLocksAndBoundary(repo, {
+      mustInspect: ['src\\external.js', 'src/external.js'],
+      diffHints: false,
+    });
+    assert.deepEqual(arrayResult.mustInspect, ['src/external.js', 'src/from-file.js']);
+    assert.equal(arrayResult.diffHints.hints.length, 0);
+
+    writeFileSync(join(repo, '.dsh/must-inspect.json'), JSON.stringify({ files: ['src/from-file.js', 'src/object-file.js'] }), 'utf8');
+    const objectResult = checkLocksAndBoundary(repo, {
+      mustInspect: ['src/external.js', 'src/object-file.js'],
+      diffHints: false,
+    });
+    assert.deepEqual(objectResult.mustInspect, ['src/external.js', 'src/object-file.js', 'src/from-file.js']);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('filters locked spec and test files out of probe-derived must-inspect paths', () => {
+  const repo = makeTempRepo();
+  try {
+    writeFileSync(join(repo, 'docs/slice-spec.js'), Array.from({ length: 5 }, (_, i) => `const specValue${i} = input ?? '';`).join('\n') + '\n', 'utf8');
+    writeFileSync(join(repo, 'tests/slice.test.js'), Array.from({ length: 5 }, (_, i) => `const value${i} = input ?? '';`).join('\n') + '\n', 'utf8');
+    lockFiles(repo, 'spec', ['docs/slice-spec.js']);
+    lockFiles(repo, 'test', ['tests/slice.test.js']);
+
+    const res = checkLocksAndBoundary(repo);
+
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.tampered, []);
+    assert.ok(res.diffHints.mustInspect.includes('docs/slice-spec.js'));
+    assert.ok(res.diffHints.mustInspect.includes('tests/slice.test.js'));
+    assert.ok(!res.mustInspect.includes('docs/slice-spec.js'));
+    assert.ok(!res.mustInspect.includes('tests/slice.test.js'));
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('marks more than three merged must-inspect paths as TOO_MANY_MUST_INSPECT without conflating slice volume', () => {
+  const repo = makeTempRepo();
+  try {
+    const mustInspect = ['src/a.js', 'src/b.js', 'src/c.js', 'src/d.js'];
+    const res = checkLocksAndBoundary(repo, { mustInspect, diffHints: false });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.tooManyMustInspect, true);
+    assert.equal(res.sliceTooLarge, false);
+    assert.deepEqual(res.mustInspect, mustInspect);
+    assert.match(res.line, /\| TOO_MANY_MUST_INSPECT\(n=4>3\)/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('flags real diff volume as SLICE_TOO_LARGE even when n=0 clean files have zero hints', () => {
+  const repo = makeTempRepo();
+  try {
+    for (let i = 0; i < 15; i += 1) {
+      writeFileSync(join(repo, `src/clean-${i}.js`), `export const f${i} = ${i};\n`, 'utf8');
+    }
+    const manyFiles = checkLocksAndBoundary(repo);
+    assert.equal(manyFiles.ok, true);
+    assert.deepEqual(manyFiles.mustInspect, []);
+    assert.equal(manyFiles.sliceTooLarge, true);
+    assert.equal(manyFiles.tooManyMustInspect, false);
+    assert.match(manyFiles.line, /\| SLICE_TOO_LARGE\(files=15>12\)/);
+
+    // Custom sliceBudget override in agents/caslatch.json raises limits
+    mkdirSync(join(repo, 'agents'), { recursive: true });
+    writeFileSync(join(repo, 'agents/caslatch.json'), JSON.stringify({ sliceBudget: { maxFiles: 20, maxLines: 1000 } }), 'utf8');
+    const withinBudget = checkLocksAndBoundary(repo);
+    assert.equal(withinBudget.sliceTooLarge, false);
+
+    // Single clean file with 650 lines triggers lines budget
+    const bigRepo = makeTempRepo();
+    try {
+      const body = Array.from({ length: 650 }, (_, i) => `export const line${i} = ${i};`).join('\n') + '\n';
+      writeFileSync(join(bigRepo, 'src/big.js'), body, 'utf8');
+      const manyLines = checkLocksAndBoundary(bigRepo);
+      assert.equal(manyLines.ok, true);
+      assert.deepEqual(manyLines.mustInspect, []);
+      assert.equal(manyLines.changedLines, 650);
+      assert.equal(manyLines.sliceTooLarge, true);
+      assert.match(manyLines.line, /\| SLICE_TOO_LARGE\(lines=650>600\)/);
+    } finally {
+      rmSync(bigRepo, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('CLI check accepts --must-inspect and --no-diff-hints together', () => {
+  const repo = makeTempRepo();
+  const output = [];
+  const originalLog = console.log;
+  try {
+    console.log = (...args) => output.push(args.join(' '));
+
+    const status = main(['check', '--must-inspect', 'src/a.js', '--no-diff-hints'], repo);
+
+    assert.equal(status, 0);
+    assert.match(output.join('\n'), /MUST_INSPECT\(1\): src\/a\.js/);
+  } finally {
+    console.log = originalLog;
     rmSync(repo, { recursive: true, force: true });
   }
 });
